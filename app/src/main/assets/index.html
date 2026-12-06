@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Jungle Run</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#10291d;font-family:system-ui,Arial;touch-action:none}
+canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;inset:0;pointer-events:none;color:#fff;text-shadow:0 2px 4px #000}
+.pill{position:absolute;top:env(safe-area-inset-top,12px);padding:8px 13px;border:1px solid #ffffff55;border-radius:20px;background:#061b15aa;font-weight:800;font-size:14px}
+#score{left:12px}#coins{right:12px}
+#pause{position:absolute;right:14px;top:58px;pointer-events:auto;border:0;border-radius:50%;width:44px;height:44px;background:#f4c35e;color:#33200a;font-size:19px;font-weight:900}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#06160dcc;pointer-events:auto}
+.panel{width:min(88%,380px);padding:28px 22px;text-align:center;border:2px solid #d9a94d;border-radius:22px;background:linear-gradient(160deg,#254c35,#10291d);color:#fff;box-shadow:0 15px 50px #0009}
+h1{margin:0 0 8px;color:#ffd36c;font-size:34px;letter-spacing:1px}p{line-height:1.5;color:#e7eadb}
+button.action{border:0;border-radius:30px;padding:14px 30px;background:linear-gradient(#ffe08a,#d99b32);font-weight:900;font-size:17px;color:#38240a;margin-top:10px}
+.small{font-size:12px;color:#c7d4c5}
+</style></head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><div id="score" class="pill">DISTANCE 0 m</div><div id="coins" class="pill">◆ 0</div><button id="pause">Ⅱ</button></div>
+<div id="overlay"><div class="panel"><h1>JUNGLE RUN</h1><p>Escape the forgotten temple! Dodge obstacles, leap over roots and collect golden coins.</p><p class="small">SWIPE ← → to change lanes<br>SWIPE ↑ to jump · SWIPE ↓ to slide</p><button class="action" id="start">START RUN</button></div></div>
+<script>
+(()=>{
+const c=document.getElementById('game'),ctx=c.getContext('2d'),overlay=document.getElementById('overlay');
+let W,H,dpr, running=false, paused=false, lane=0, targetLane=0, jump=0, slide=0, distance=0, coins=0, speed=0.34, objects=[], last=0, spawn=0, best=+(localStorage.jrBest||0);
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*dpr;c.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+const horizon=()=>H*.25, bottom=()=>H*.96;
+function poly(points,color){ctx.fillStyle=color;ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.fill()}
+function road(){
+ const hy=horizon(),by=bottom(),cx=W/2;
+ const sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#78b9a0');sky.addColorStop(.45,'#315d43');sky.addColorStop(1,'#132d20');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ // distant temple silhouette
+ ctx.fillStyle='#1c3d30';ctx.beginPath();ctx.moveTo(W*.29,hy+10);ctx.lineTo(W*.29,hy-35);ctx.lineTo(W*.34,hy-35);ctx.lineTo(W*.34,hy-65);ctx.lineTo(W*.39,hy-65);ctx.lineTo(W*.39,hy-88);ctx.lineTo(W*.61,hy-88);ctx.lineTo(W*.61,hy-65);ctx.lineTo(W*.66,hy-65);ctx.lineTo(W*.66,hy-35);ctx.lineTo(W*.71,hy-35);ctx.lineTo(W*.71,hy+10);ctx.fill();
+ // jungle edges
+ for(let i=0;i<13;i++){let y=hy+i*(H*.064),s=.25+i*.075;for(let side of [-1,1]){let x=cx+side*(W*.28+i*W*.035);ctx.fillStyle=i%2?'#173d2b':'#205238';ctx.beginPath();ctx.arc(x,y,W*.08*s+9,W*.0,Math.PI*2);ctx.fill()}}
+ poly([[W*.39,hy],[W*.61,hy],[W*.96,by],[W*.04,by]],'#755337');
+ poly([[W*.46,hy],[W*.54,hy],[W*.70,by],[W*.30,by]],'#b28a55');
+ // lane guide lines
+ for(let k of [-1,0,1]){let x1=cx+k*W*.055,x2=cx+k*W*.20;ctx.strokeStyle='#e8d3a055';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x1,hy);ctx.lineTo(x2,by);ctx.stroke()}
+ // side stones
+ for(let i=0;i<9;i++){let t=((i/9+distance*.006)%1),y=hy+(by-hy)*t,xoff=W*(.12+.4*t);ctx.fillStyle='#5e5944';ctx.fillRect(W/2-xoff,y,12+22*t,7+13*t);ctx.fillRect(W/2+xoff-12,y,12+22*t,7+13*t)}
+}
+function laneX(l,t){return W/2+l*W*(.055+.145*t)}
+function drawObject(o){
+ let t=o.z, y=horizon()+(bottom()-horizon())*t, scale=.25+.95*t,x=laneX(o.lane,t);
+ if(o.type==='coin'){ctx.fillStyle='#ffd34f';ctx.strokeStyle='#9b641b';ctx.lineWidth=3*scale;ctx.beginPath();ctx.ellipse(x,y-22*scale,10*scale,14*scale,0,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.fillStyle='#fff1a6';ctx.fillRect(x-2*scale,y-31*scale,3*scale,15*scale)}
+ else if(o.type==='rock'){ctx.fillStyle='#55594c';ctx.beginPath();ctx.moveTo(x-24*scale,y);ctx.lineTo(x-18*scale,y-31*scale);ctx.lineTo(x+2*scale,y-42*scale);ctx.lineTo(x+25*scale,y-19*scale);ctx.lineTo(x+23*scale,y);ctx.fill();ctx.fillStyle='#858675';ctx.fillRect(x-10*scale,y-27*scale,12*scale,5*scale)}
+ else if(o.type==='log'){ctx.fillStyle='#754322';ctx.fillRect(x-31*scale,y-28*scale,62*scale,27*scale);ctx.fillStyle='#b77a3d';ctx.beginPath();ctx.ellipse(x-30*scale,y-14*scale,6*scale,13*scale,0,0,7);ctx.fill()}
+ else if(o.type==='gate'){ctx.fillStyle='#6b3d25';ctx.fillRect(x-31*scale,y-80*scale,9*scale,80*scale);ctx.fillRect(x+22*scale,y-80*scale,9*scale,80*scale);ctx.fillStyle='#b88b4a';ctx.fillRect(x-34*scale,y-83*scale,68*scale,13*scale)}
+}
+function player(){
+ const x=laneX(lane,1),ground=H*.84,jy=jump>0?Math.sin((1-jump)*Math.PI)*H*.20:0;
+ ctx.save();ctx.translate(x,ground-jy);
+ if(slide>0){ctx.fillStyle='#d7a66b';ctx.beginPath();ctx.ellipse(0,-13,25,13,0,0,7);ctx.fill();ctx.fillStyle='#245c49';ctx.fillRect(-20,-22,42,12)}
+ else{ctx.fillStyle='#1e3028';ctx.beginPath();ctx.ellipse(0,-5,22,8,0,0,7);ctx.fill();ctx.strokeStyle='#273b30';ctx.lineWidth=12;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(-8,-18);ctx.lineTo(-13,-1);ctx.moveTo(8,-18);ctx.lineTo(13,-1);ctx.stroke();ctx.fillStyle='#2d7859';ctx.fillRect(-14,-62,28,43);ctx.fillStyle='#d9a06c';ctx.beginPath();ctx.arc(0,-72,13,0,7);ctx.fill();ctx.fillStyle='#39251c';ctx.beginPath();ctx.arc(0,-78,14,Math.PI,Math.PI*2);ctx.fill();ctx.strokeStyle='#d9a06c';ctx.lineWidth=7;ctx.beginPath();ctx.moveTo(-12,-54);ctx.lineTo(-23,-36);ctx.moveTo(12,-54);ctx.lineTo(23,-36);ctx.stroke()}
+ ctx.restore();
+}
+function draw(t){road();objects.sort((a,b)=>a.z-b.z).forEach(drawObject);player();if(!running){requestAnimationFrame(draw);return}}
+function spawnObj(){let lane=Math.floor(Math.random()*3)-1,type=Math.random()<.34?'coin':Math.random()<.5?'rock':Math.random()<.5?'log':'gate';objects.push({lane,type,z:0})}
+function update(dt){
+ if(!running||paused)return;
+ distance+=dt*speed*35;speed=Math.min(.72,.34+distance/9000);
+ spawn+=dt;if(spawn>Math.max(.48,1.15-distance/9000)){spawn=0;spawnObj();if(Math.random()<.45)objects.push({lane:Math.floor(Math.random()*3)-1,type:'coin',z:0})}
+ jump=Math.max(0,jump-dt*1.8);slide=Math.max(0,slide-dt*1.6);
+ for(let o of objects){o.z+=dt*speed;if(o.z>.88&&o.z<1.02&&o.lane===lane){if(o.type==='coin'){coins++;o.z=2}else if((o.type==='rock'&&jump<=0)||(o.type==='log'&&jump<=0)||(o.type==='gate'&&slide<=0)){endGame()}}}
+ objects=objects.filter(o=>o.z<1.15);document.getElementById('score').textContent='DISTANCE '+Math.floor(distance)+' m';document.getElementById('coins').textContent='◆ '+coins;
+}
+function frame(now){let dt=Math.min((now-last)/1000,.04)||0;last=now;update(dt);draw();requestAnimationFrame(frame)}
+function endGame(){running=false;best=Math.max(best,Math.floor(distance));localStorage.jrBest=best;overlay.style.display='flex';overlay.querySelector('h1').textContent='RUN OVER';overlay.querySelector('p').innerHTML='Distance: <b>'+Math.floor(distance)+' m</b><br>Coins: <b>'+coins+'</b><br>Best: <b>'+best+' m</b>';document.getElementById('start').textContent='RUN AGAIN'}
+function start(){distance=0;coins=0;speed=.34;lane=targetLane=0;jump=slide=0;objects=[];spawn=0;running=true;paused=false;overlay.style.display='none';document.getElementById('pause').textContent='Ⅱ'}
+document.getElementById('start').onclick=start;
+document.getElementById('pause').onclick=()=>{if(!running)return;paused=!paused;document.getElementById('pause').textContent=paused?'▶':'Ⅱ';if(paused){overlay.style.display='flex';overlay.querySelector('h1').textContent='PAUSED';overlay.querySelector('p').textContent='Take a breath. Your run is waiting.';document.getElementById('start').textContent='RESUME';document.getElementById('start').onclick=()=>{overlay.style.display='none';paused=false;document.getElementById('pause').textContent='Ⅱ';document.getElementById('start').onclick=start}}else{overlay.style.display='none'}};
+let sx=0,sy=0;c.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY});c.addEventListener('pointerup',e=>{if(!running||paused)return;let dx=e.clientX-sx,dy=e.clientY-sy;if(Math.max(Math.abs(dx),Math.abs(dy))<18)return;if(Math.abs(dx)>Math.abs(dy)){targetLane=Math.max(-1,Math.min(1,targetLane+(dx>0?1:-1)));lane=targetLane}else if(dy<0){if(jump===0)jump=1}else{slide=1}});
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft')targetLane=Math.max(-1,targetLane-1),lane=targetLane;if(e.key==='ArrowRight')targetLane=Math.min(1,targetLane+1),lane=targetLane;if(e.key==='ArrowUp')jump=1;if(e.key==='ArrowDown')slide=1});
+requestAnimationFrame(frame);
+})();
+</script></body></html>
